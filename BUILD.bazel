@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "rzip",
+    deps = [
+        "@rattle//examples/zlib/" + name
+        for name in ["bytes", "common", "format", "inflate", "lemmas"]
+    ] + ["@rattle//library/std"],
+)
