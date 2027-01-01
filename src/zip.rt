@@ -1,0 +1,137 @@
+//! Parses the ZIP container. Inflating the contents happens elsewhere.
+//! The input is untrusted, so every read checks the length first and fails cleanly.
+
+use std::vec::Vec;
+
+/// One file's record in the central directory.
+#[derive(Clone, Copy)]
+pub struct Entry<'a> {
+    pub name: &'a [u8],
+    pub flags: usize,
+    pub method: usize,
+    pub crc: u32,
+    pub packed: usize,
+    pub size: usize,
+    pub local: usize,
+}
+
+#[derive(Clone, Copy)]
+pub enum ZipError {
+    NotZip,
+    Broken,
+    Unsupported,
+    UnsafeName,
+    TooLarge,
+    BadCrc,
+    Io,
+}
+
+/// The end of central directory record (EOCD), without its comment.
+const END_LEN: usize = 22;
+const CENTRAL_LEN: usize = 46;
+const LOCAL_LEN: usize = 30;
+
+/// The `len` bytes at `at`, or `None` if they are out of bounds.
+pub fn slice(file: &[u8], at: usize, len: usize) -> Option<&[u8]> {
+    if at > file.len() || len > file.len() - at {
+        return None;
+    }
+    Some(file.split_at(at).1.split_at(len).0)
+}
+
+pub fn u16_at(file: &[u8], at: usize) -> Option<usize> {
+    let bytes = slice(file, at, 2)?;
+    Some(bytes[0] as usize | (bytes[1] as usize) << 8)
+}
+
+pub fn u32_at(file: &[u8], at: usize) -> Option<usize> {
+    let low = u16_at(file, at)?;
+    let high = u16_at(file, at + 2)?;
+    Some(low | high << 16)
+}
+
+/// Whether a record starts at `at`: `PK` and these two bytes.
+fn is_record(file: &[u8], at: usize, third: u8, fourth: u8) -> bool {
+    match slice(file, at, 4) {
+        Some(bytes) => bytes[0] == 0x50 && bytes[1] == 0x4b && bytes[2] == third && bytes[3] == fourth,
+        None => false,
+    }
+}
+
+/// Searches backward for the EOCD, since a comment may follow it.
+fn find_end(file: &[u8]) -> Option<usize> {
+    if file.len() < END_LEN {
+        return None;
+    }
+    let mut at = file.len() - END_LEN;
+    let mut tries = 0;
+    'search: while tries <= 0xffff {
+        if is_record(file, at, 5, 6) {
+            if let Some(comment) = u16_at(file, at + 20) {
+                if comment == file.len() - END_LEN - at {
+                    return Some(at);
+                }
+            }
+        }
+        if at == 0 {
+            return None;
+        }
+        at -= 1;
+        tries += 1;
+    }
+    None
+}
+
+fn entry(file: &[u8], at: usize) -> Option<(Entry<'_>, usize)> {
+    if !is_record(file, at, 1, 2) {
+        return None;
+    }
+    let name_len = u16_at(file, at + 28)?;
+    let extra_len = u16_at(file, at + 30)?;
+    let comment_len = u16_at(file, at + 32)?;
+    let found = Entry {
+        name: slice(file, at + CENTRAL_LEN, name_len)?,
+        flags: u16_at(file, at + 8)?,
+        method: u16_at(file, at + 10)?,
+        crc: u32_at(file, at + 16)? as u32,
+        packed: u32_at(file, at + 20)?,
+        size: u32_at(file, at + 24)?,
+        local: u32_at(file, at + 42)?,
+    };
+    Some((found, at + CENTRAL_LEN + name_len + extra_len + comment_len))
+}
+
+/// Reads the central directory.
+pub fn entries(file: &[u8]) -> Result<Vec<Entry<'_>>, ZipError> {
+    let Some(end) = find_end(file) else {
+        return Err(ZipError::NotZip)
+    };
+    let (Some(count), Some(start)) = (u16_at(file, end + 10), u32_at(file, end + 16)) else {
+        return Err(ZipError::Broken)
+    };
+    if count == 0xffff || start == 0xffffffff {
+        return Err(ZipError::Unsupported);
+    }
+    let mut found = Vec::new();
+    let mut at = start;
+    let mut left = count;
+    'entries: while left > 0 {
+        let Some((next, after)) = entry(file, at) else {
+            return Err(ZipError::Broken)
+        };
+        found.push(next);
+        at = after;
+        left -= 1;
+    }
+    Ok(found)
+}
+
+/// An entry's bytes as stored. The local header's lengths say where they start.
+pub fn packed_data<'a>(file: &'a [u8], entry: &Entry<'_>) -> Option<&'a [u8]> {
+    if !is_record(file, entry.local, 3, 4) {
+        return None;
+    }
+    let name_len = u16_at(file, entry.local + 26)?;
+    let extra_len = u16_at(file, entry.local + 28)?;
+    slice(file, entry.local + LOCAL_LEN + name_len + extra_len, entry.packed)
+}
