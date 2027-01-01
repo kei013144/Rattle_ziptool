@@ -135,3 +135,45 @@ pub fn packed_data<'a>(file: &'a [u8], entry: &Entry<'_>) -> Option<&'a [u8]> {
     let extra_len = u16_at(file, entry.local + 28)?;
     slice(file, entry.local + LOCAL_LEN + name_len + extra_len, entry.packed)
 }
+
+/// Whether a name can be shown in a terminal: it has no control characters.
+pub fn is_printable(name: &[u8]) -> bool {
+    let mut at = 0;
+    'bytes: while at < name.len() {
+        if name[at] < 0x20 || name[at] == 0x7f {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// Refuses names that could escape the output folder (Zip Slip) or hold control characters.
+pub fn is_safe_name(name: &[u8]) -> bool {
+    if name.len() == 0 || name[0] == b'/' || !is_printable(name) {
+        return false;
+    }
+    let mut at = 0;
+    let mut part = 0;
+    let mut dots = 0;
+    'bytes: while at < name.len() {
+        let byte = name[at];
+        if byte == b'\\' || byte == b':' {
+            return false;
+        }
+        if byte == b'/' {
+            if part == 0 || part == dots && dots <= 2 {
+                return false;
+            }
+            part = 0;
+            dots = 0;
+        } else {
+            part += 1;
+            if byte == b'.' {
+                dots += 1;
+            }
+        }
+        at += 1;
+    }
+    !(part > 0 && part == dots && dots <= 2)
+}
