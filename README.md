@@ -6,6 +6,8 @@
 ![Proofs](https://img.shields.io/badge/Proofs-not%20yet-red)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
+![rzip extracts a valid archive and refuses an unsafe name and a damaged file](docs/usage.gif)
+
 A small unzip tool, `rzip`, written in [Rattle](https://github.com/anthropics/rattle), Anthropic's research language for formally verified programs.
 It reads the ZIP container itself and hands the compressed data to the `inflate` from Rattle's zlib example.
 
