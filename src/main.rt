@@ -1,0 +1,173 @@
+//! rzip: a small unzip tool in Rattle.
+//!
+//!   rzip list  FILE.zip
+//!   rzip x     FILE.zip OUTDIR
+
+mod crc;
+mod zip;
+
+use std::env;
+use std::fs;
+use std::string::String;
+use std::vec::Vec;
+use zip::{Entry, ZipError};
+
+/// Files that claim to unpack to more than this are refused, as a guard against zip bombs.
+const MOST: usize = 1 << 28;
+
+fn reason(error: ZipError) -> &'static str {
+    match error {
+        ZipError::NotZip => "not a ZIP file",
+        ZipError::Broken => "the archive is damaged",
+        ZipError::Unsupported => "unsupported feature",
+        ZipError::UnsafeName => "refused an unsafe file name",
+        ZipError::TooLarge => "too large when unpacked",
+        ZipError::BadCrc => "CRC mismatch, the contents are damaged",
+        ZipError::Io => "could not read or write",
+    }
+}
+
+fn unpack(file: &[u8], entry: &Entry<'_>) -> Result<Vec<u8>, ZipError> {
+    if entry.flags & 1 == 1 {
+        return Err(ZipError::Unsupported);
+    }
+    if entry.size > MOST {
+        return Err(ZipError::TooLarge);
+    }
+    let Some(packed) = zip::packed_data(file, entry) else {
+        return Err(ZipError::Broken)
+    };
+    let mut out = Vec::zeroed(entry.size);
+    if entry.method == 0 {
+        if packed.len() != entry.size {
+            return Err(ZipError::Broken);
+        }
+        out.as_mut_slice().copy_from_slice(packed);
+    } else if entry.method == 8 {
+        // The one part that comes from Rattle's own zlib example.
+        match inflate::inflate(packed, out.as_mut_slice()) {
+            Ok((len, _used)) => {
+                if len != entry.size {
+                    return Err(ZipError::Broken);
+                }
+            }
+            Err(_) => return Err(ZipError::Broken),
+        }
+    } else {
+        return Err(ZipError::Unsupported);
+    }
+    if crc::crc32(out.as_slice()) != entry.crc {
+        return Err(ZipError::BadCrc);
+    }
+    Ok(out)
+}
+
+fn name_of<'a>(entry: &Entry<'a>) -> Result<&'a str, ZipError> {
+    if !zip::is_safe_name(entry.name) {
+        return Err(ZipError::UnsafeName);
+    }
+    match std::str::from_utf8(entry.name) {
+        Ok(name) => Ok(name),
+        Err(_) => Err(ZipError::Unsupported),
+    }
+}
+
+fn shown_name(name: &[u8]) -> &str {
+    if !zip::is_printable(name) {
+        return "(unprintable name)";
+    }
+    match std::str::from_utf8(name) {
+        Ok(text) => text,
+        Err(_) => "(unprintable name)",
+    }
+}
+
+/// Everything before the last `/` of `path`.
+fn parent(path: &str) -> &str {
+    let bytes = path.as_bytes();
+    let mut at = bytes.len();
+    'back: while at > 0 {
+        at -= 1;
+        if bytes[at] == b'/' {
+            break 'back;
+        }
+    }
+    match std::str::from_utf8(bytes.split_at(at).0) {
+        Ok(text) => text,
+        Err(_) => "",
+    }
+}
+
+#[unconfined]
+fn extract(file: &[u8], entry: &Entry<'_>, target: &str) -> Result<usize, ZipError> {
+    let name = name_of(entry)?;
+    let mut path = String::new();
+    path.push_str(target);
+    path.push_str("/");
+    path.push_str(name);
+    if name.as_bytes()[name.len() - 1] == b'/' {
+        return match fs::create_dir_all(path.as_str()) {
+            Ok(_) => Ok(0),
+            Err(_) => Err(ZipError::Io),
+        };
+    }
+    let data = unpack(file, entry)?;
+    if fs::create_dir_all(parent(path.as_str())).is_err() {
+        return Err(ZipError::Io);
+    }
+    match fs::write(path.as_str(), data.as_slice()) {
+        Ok(_) => Ok(data.len()),
+        Err(_) => Err(ZipError::Io),
+    }
+}
+
+#[unconfined]
+fn run(target: Option<&str>, path: &str) -> Result<u8, ZipError> {
+    let Ok(file) = fs::read(path) else {
+        return Err(ZipError::Io)
+    };
+    let entries = zip::entries(file.as_slice())?;
+    let mut failed = 0;
+    let mut at = 0;
+    'entries: while at < entries.len() {
+        let entry = entries[at];
+        at += 1;
+        let shown = shown_name(entry.name);
+        let Some(target) = target else {
+            println!("{} -> {} bytes  {}", entry.packed, entry.size, shown);
+            continue 'entries;
+        };
+        match extract(file.as_slice(), &entry, target) {
+            Ok(len) => println!("OK    {} ({} bytes)", shown, len),
+            Err(error) => {
+                println!("NG    {}: {}", shown, reason(error));
+                failed += 1;
+            }
+        }
+    }
+    println!("{} of {} files ok", entries.len() - failed, entries.len());
+    Ok(if failed == 0 { 0 } else { 2 })
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut words: Vec<String> = Vec::new();
+    for word in env::args() {
+        words.push(word);
+    }
+    let answer = if words.len() == 3 && words[1].as_str() == "list" {
+        run(None, words[2].as_str())
+    } else if words.len() == 4 && words[1].as_str() == "x" {
+        run(Some(words[3].as_str()), words[2].as_str())
+    } else {
+        println!("usage: rzip list FILE.zip | rzip x FILE.zip OUTDIR");
+        return 1;
+    };
+    match answer {
+        Ok(status) => status,
+        Err(error) => {
+            println!("error: {}", reason(error));
+            1
+        }
+    }
+}
