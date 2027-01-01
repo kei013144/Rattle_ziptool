@@ -32,26 +32,34 @@ const CENTRAL_LEN: usize = 46;
 const LOCAL_LEN: usize = 30;
 
 /// The `len` bytes at `at`, or `None` if they are out of bounds.
-pub fn slice(file: &[u8], at: usize, len: usize) -> Option<&[u8]> {
+pub fn slice(file: &[u8], at: usize, len: usize) -> Option<&[u8]>
+    ensures bounds { elim result [ Some part ↦ (length part.now ≡ len) × (at + len ≤ length file.now) | None ↦ ⊤ ] }
+{
     if at > file.len() || len > file.len() - at {
         return None;
     }
     Some(file.split_at(at).1.split_at(len).0)
 }
 
-pub fn u16_at(file: &[u8], at: usize) -> Option<usize> {
+pub fn u16_at(file: &[u8], at: usize) -> Option<usize>
+    ensures bounds { elim result [ Some value ↦ (value < 2 ^ 16) × (at + 2 ≤ length file.now) | None ↦ ⊤ ] }
+{
     let bytes = slice(file, at, 2)?;
     Some(bytes[0] as usize | (bytes[1] as usize) << 8)
 }
 
-pub fn u32_at(file: &[u8], at: usize) -> Option<usize> {
+pub fn u32_at(file: &[u8], at: usize) -> Option<usize>
+    ensures bounds { elim result [ Some value ↦ (value < 2 ^ 32) × (at + 4 ≤ length file.now) | None ↦ ⊤ ] }
+{
     let low = u16_at(file, at)?;
     let high = u16_at(file, at + 2)?;
     Some(low | high << 16)
 }
 
 /// Whether a record starts at `at`: `PK` and these two bytes.
-fn is_record(file: &[u8], at: usize, third: u8, fourth: u8) -> bool {
+fn is_record(file: &[u8], at: usize, third: u8, fourth: u8) -> bool
+    ensures bounds { result ≡ true → at + 4 ≤ length file.now }
+{
     match slice(file, at, 4) {
         Some(bytes) => bytes[0] == 0x50 && bytes[1] == 0x4b && bytes[2] == third && bytes[3] == fourth,
         None => false,
@@ -59,7 +67,9 @@ fn is_record(file: &[u8], at: usize, third: u8, fourth: u8) -> bool {
 }
 
 /// Searches backward for the EOCD, since a comment may follow it.
-fn find_end(file: &[u8]) -> Option<usize> {
+fn find_end(file: &[u8]) -> Option<usize>
+    ensures bounds { elim result [ Some at ↦ at + 22 ≤ length file.now | None ↦ ⊤ ] }
+{
     if file.len() < END_LEN {
         return None;
     }
@@ -149,7 +159,9 @@ pub fn is_printable(name: &[u8]) -> bool {
 }
 
 /// Refuses names that could escape the output folder (Zip Slip) or hold control characters.
-pub fn is_safe_name(name: &[u8]) -> bool {
+pub fn is_safe_name(name: &[u8]) -> bool
+    ensures nonempty { result ≡ true → 1 ≤ length name.now }
+{
     if name.len() == 0 || name[0] == b'/' || !is_printable(name) {
         return false;
     }

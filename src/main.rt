@@ -62,7 +62,9 @@ fn unpack(file: &[u8], entry: &Entry<'_>) -> Result<Vec<u8>, ZipError> {
     Ok(out)
 }
 
-fn name_of<'a>(entry: &Entry<'a>) -> Result<&'a str, ZipError> {
+fn name_of<'a>(entry: &Entry<'a>) -> Result<&'a str, ZipError>
+    ensures nonempty { elim result [ Ok name ↦ 1 ≤ length name.now | Err _ ↦ ⊤ ] }
+{
     if !zip::is_safe_name(entry.name) {
         return Err(ZipError::UnsafeName);
     }
