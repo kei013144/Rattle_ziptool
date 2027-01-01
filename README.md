@@ -3,7 +3,7 @@
 ![Language](https://img.shields.io/badge/Language-Rattle-orange)
 ![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20WSL2-blue?logo=linux&logoColor=white)
 ![CPU](https://img.shields.io/badge/CPU-x86--64%20(AVX2)-lightgrey)
-![Proofs](https://img.shields.io/badge/Proofs-not%20yet-red)
+![Proofs](https://img.shields.io/badge/Proofs-memory%20safety-yellow)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 ![rzip extracts a valid archive and refuses an unsafe name and a damaged file](docs/usage.gif)
@@ -12,7 +12,7 @@ A small unzip tool, `rzip`, written in [Rattle](https://github.com/anthropics/ra
 It reads the ZIP container itself and hands the compressed data to the `inflate` from Rattle's zlib example.
 
 > [!WARNING]
-> This build checks **no proofs**. It uses a shortcut that compiles the program without Rattle's prover, so nothing here is verified yet.
+> `build.sh` checks **no proofs**. It uses a shortcut that compiles the program without Rattle's prover. To check them, use [`prove.sh`](#checking-the-proofs), and read there what they don't cover.
 
 - Lists and extracts ZIP files that use the stored and deflate methods
 - Checks the length before every read of the ZIP container, so a damaged file ends in an error message
@@ -27,6 +27,7 @@ It reads the ZIP container itself and hands the compressed data to the `inflate`
 - [Requirements](#requirements)
 - [Getting started](#getting-started)
 - [Usage](#usage)
+- [Checking the proofs](#checking-the-proofs)
 - [Tests](#tests)
 - [Right-click menu on Windows](#right-click-menu-on-windows)
 - [Limitations](#limitations)
@@ -80,6 +81,27 @@ Extracting overwrites files of the same name in the output folder.
 | 1 | The archive couldn't be read, or the arguments were wrong |
 | 2 | Some files were refused or damaged |
 
+## Checking the proofs
+
+`prove.sh` needs [Bazelisk](https://bazel.build/install/bazelisk) installed as `bazel`, gcc, and rustup.
+
+```sh
+./prove.sh
+```
+
+The first run builds Rattle's own compiler from source. Rattle's authors estimate four to six hours on 12 cores, and it took 2 hours 13 minutes here. After that, checking `rzip` and the libraries under it took about 2 and a half minutes. The result is `build/rzip-proved`.
+
+While you edit, `bazel run //:rzip.dev` rechecks only what changed, and lists the goals that are still open.
+
+| Claim | Proved |
+| --- | --- |
+| No read out of bounds and no arithmetic overflow, for any input | Yes, given [what Rattle trusts](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) |
+| The files come out with the right contents | No |
+| No file is written outside the output folder | No |
+| It always ends, and never panics | No |
+
+The third row matters. The contract of `is_safe_name` only says that an accepted name isn't empty. If you delete the lines that refuse `../`, the proofs still pass, and only `tests/check.py` notices.
+
 ## Tests
 
 ```sh
@@ -109,7 +131,8 @@ Passing tests isn't a proof. They only cover the archives that they try.
 
 ## Limitations
 
-- No proofs are checked, and neither are borrows. An arithmetic overflow has no defined result.
+- `build.sh` checks no proofs and no borrows, so Rattle makes no promises about `build/rzip`.
+- The proofs cover memory safety, and not what the tool is meant to do.
 - Encrypted archives, ZIP64 and compression methods other than deflate aren't supported.
 - File times and permissions aren't restored.
 
@@ -120,10 +143,12 @@ Passing tests isn't a proof. They only cover the archives that they try.
 | `src/main.rt` | The command line, and extracting to files |
 | `src/zip.rt` | The parser of the ZIP container, and the check of file names |
 | `src/crc.rt` | CRC-32 |
+| `proofs/` | Loop invariants, and two lemmas on joining bytes |
 | `tests/` | The tests, and a script that writes sample archives |
 | `patches/` | A one-word change to Rattle's stage 0, which doesn't know `mkdir` |
 | `windows/` | The right-click menu |
-| `build.sh` | The build |
+| `build.sh` | The quick build, without proofs |
+| `prove.sh`, `*.bazel` | The build that checks the proofs |
 
 ## License
 
