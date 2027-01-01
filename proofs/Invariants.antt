@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.rzip.crate.given use parent-given, run-given, zip-find_end-given, zip-is_safe_name-given
+from native.List use length
+
+abbrev pub parent {𝓁} : parent-given {𝓁, _}
+parent = record { back = λ now. now.at ≤ length now.bytes.now; }
+
+abbrev pub run {𝓁} : run-given {𝓁, _}
+run = record { entries = λ now. (now.failed ≤ now.at) × (now.at ≤ length now.entries); }
+
+abbrev pub zip-find_end {𝓁} : zip-find_end-given {𝓁, _}
+zip-find_end = record { search = λ now. now.at + 22 ≤ length now.file.now; }
+
+abbrev pub zip-is_safe_name {𝓁} : zip-is_safe_name-given {𝓁, _}
+zip-is_safe_name = record { bytes = λ now. (now.part ≤ now.at) × (now.dots ≤ now.at) × (now.at ≤ length now.name.now); }

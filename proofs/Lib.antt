@@ -1,0 +1,9 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Joined
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.rzip.crate.proofs.Joined use joined_bytes, joined_halves
+
+pub ruleset default_tactic = (with_elements, joined_bytes, joined_halves)
