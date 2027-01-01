@@ -166,8 +166,8 @@ pub fn is_safe_name(name: &[u8]) -> bool
         return false;
     }
     let mut at = 0;
-    let mut part = 0;
-    let mut dots = 0;
+    let mut part: usize = 0;
+    let mut dots: usize = 0;
     'bytes: while at < name.len() {
         let byte = name[at];
         if byte == b'\\' || byte == b':' {
