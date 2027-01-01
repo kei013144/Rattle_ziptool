@@ -1,0 +1,29 @@
+//! CRC-32, as ZIP uses it.
+
+fn table() -> [u32; 256] {
+    let mut table = [0u32; 256];
+    let mut at = 0;
+    'bytes: while at < 256 {
+        let mut value = at as u32;
+        let mut bit = 0;
+        'bits: while bit < 8 {
+            value = if value & 1 == 1 { 0xedb88320 ^ (value >> 1) } else { value >> 1 };
+            bit += 1;
+        }
+        table[at] = value;
+        at += 1;
+    }
+    table
+}
+
+pub fn crc32(bytes: &[u8]) -> u32 {
+    let table = table();
+    let mut value = 0xffffffffu32;
+    let mut at = 0;
+    'bytes: while at < bytes.len() {
+        let index = (value & 0xff) as usize ^ bytes[at] as usize;
+        value = table[index] ^ (value >> 8);
+        at += 1;
+    }
+    value ^ 0xffffffff
+}
